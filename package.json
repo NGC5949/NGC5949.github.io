@@ -1,0 +1,11 @@
+{
+  "name": "taohuayuan",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "桃花源记 —— 氛围交互游戏",
+  "scripts": {
+    "serve": "node tools/serve.js",
+    "shot": "node tools/shoot.js"
+  }
+}

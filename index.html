@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>桃花源记</title>
+
+<!--
+  Three.js 走本地 vendor，不依赖任何 CDN。
+  原因：国内访问 jsDelivr 会间歇性 ERR_CONNECTION_RESET，
+  加载失败时整个页面白屏，且报错指向 CDN 难以排查。
+  需要升级时：npm pack three@<版本> --registry=https://registry.npmmirror.com
+  然后按同样方式拷 build/three.module.js 与用到的 examples/jsm 子集。
+-->
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three/three.module.js",
+    "three/addons/": "./vendor/three/addons/"
+  }
+}
+</script>
+
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html, body {
+    height: 100%;
+    overflow: hidden;
+    background: #0e1116;
+    cursor: crosshair;
+  }
+
+  body {
+    font-family: "Kaiti SC", "KaiTi", "STKaiti", "楷体", "PingFang SC",
+                 "Microsoft YaHei", serif;
+    color: #e8eef5;
+    -webkit-font-smoothing: antialiased;
+    touch-action: none;
+  }
+
+  #scene {
+    position: fixed;
+    inset: 0;
+    display: block;
+  }
+
+  /* ---- 点选准星 ---- */
+  /* 位置完全由 JS 的 transform 控制（left/top 固定为 0），
+     CSS 里不要再写 transform，否则会被覆盖或互相打架。 */
+  #cursor {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 30px;
+    height: 30px;
+    margin: -15px 0 0 -15px;
+    border: 1px solid rgba(232, 238, 245, .34);
+    border-radius: 50%;
+    pointer-events: none;
+    transition: width .28s ease, height .28s ease, margin .28s ease,
+                border-color .28s ease, opacity .5s ease;
+    opacity: 0;
+  }
+
+  #cursor.on {
+    opacity: 1;
+    width: 38px;
+    height: 38px;
+    margin: -19px 0 0 -19px;
+    border-color: rgba(242, 184, 198, .9);
+    box-shadow: 0 0 12px rgba(242, 184, 198, .35);
+  }
+
+  /* 可对话的对象换一种颜色 */
+  #cursor.talk {
+    border-color: rgba(245, 216, 168, .95);
+    box-shadow: 0 0 12px rgba(245, 216, 168, .4);
+  }
+
+  /* ---- 幕题：只作导航，不复述原文 ---- */
+  #actTitle {
+    position: fixed;
+    left: 30px;
+    top: 26px;
+    font-size: 15px;
+    letter-spacing: 0.34em;
+    color: #2c3540;
+    text-shadow: 0 0 12px rgba(246, 242, 234, .98), 0 0 5px rgba(246, 242, 234, .9);
+    opacity: 0;
+    transition: opacity 1.4s ease;
+    pointer-events: none;
+  }
+
+  #actTitle.on { opacity: .78; }
+
+  /* ---- 操作提示：画面唯一的文字，且只说怎么操作 ---- */
+  #hint {
+    position: fixed;
+    left: 50%;
+    bottom: 62px;
+    transform: translateX(-50%);
+    font-size: 15px;
+    letter-spacing: 0.26em;
+    text-indent: 0.26em;
+    color: #2c3540;
+    text-shadow: 0 0 14px rgba(246, 242, 234, .98), 0 0 6px rgba(246, 242, 234, .95);
+    white-space: nowrap;
+    opacity: 0;
+    transition: opacity .6s ease;
+    pointer-events: none;
+  }
+
+  #hint.on { opacity: .92; }
+
+  /* ---- 动作进度条 ---- */
+  #meter {
+    position: fixed;
+    left: 50%;
+    bottom: 40px;
+    transform: translateX(-50%);
+    width: 190px;
+    height: 2px;
+    background: rgba(44, 53, 64, .18);
+    border-radius: 1px;
+    overflow: hidden;
+    opacity: 0;
+    transition: opacity .4s ease;
+    pointer-events: none;
+  }
+
+  #meter.on { opacity: 1; }
+
+  #meterFill {
+    display: block;
+    height: 100%;
+    width: 0%;
+    background: rgba(44, 53, 64, .72);
+    transition: width .08s linear;
+  }
+
+  /* ---- 展卷提示 ---- */
+  #next {
+    position: fixed;
+    right: 34px;
+    bottom: 24px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 22px;
+    font-size: 14px;
+    letter-spacing: 0.26em;
+    text-indent: 0.26em;
+    color: #2c3540;
+    background: rgba(246, 242, 234, .82);
+    border: 1px solid rgba(44, 53, 64, .18);
+    border-radius: 22px;
+    cursor: pointer;
+    font-family: inherit;
+    opacity: 0;
+    transform: translateY(8px);
+    transition: opacity .7s ease, transform .7s ease, background .3s ease;
+    pointer-events: none;
+    backdrop-filter: blur(4px);
+  }
+
+  #next.ready {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+  }
+
+  #next.ready:hover { background: rgba(252, 248, 240, .95); }
+
+  #next.finished {
+    opacity: .8;
+    pointer-events: none;
+    background: transparent;
+    border-color: transparent;
+    letter-spacing: 0.4em;
+    color: #6b7280;
+    backdrop-filter: none;
+  }
+
+  /* ---- 开始 / 结束：同一套宣纸幕 ---- */
+  .veil {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 30px;
+    /*
+     * 半透明的宣纸色，不遮死 —— 后面的场景与落英还看得见，
+     * 于是界面是"蒙在画上的一层纸"，而不是另开一页。
+     */
+    background: rgba(244, 240, 230, .90);
+    backdrop-filter: blur(3px);
+    transition: opacity 1.8s ease;
+  }
+
+  .veil.gone { opacity: 0; pointer-events: none; }
+
+  .veil .vertical {
+    writing-mode: vertical-rl;
+    text-orientation: upright;
+    /* 竖排下 line-height 会把字与字拉开，必须收掉 */
+    line-height: 1;
+  }
+
+  .veil .big {
+    font-size: clamp(38px, 7.5vw, 84px);
+    letter-spacing: 0.34em;
+    text-indent: 0.34em;
+    color: #2c3540;
+    text-shadow: 0 2px 24px rgba(255, 255, 255, .8);
+  }
+
+  .veil .sub {
+    font-size: 13px;
+    letter-spacing: 0.42em;
+    text-indent: 0.42em;
+    color: #7a8391;
+  }
+
+  .veil .rule {
+    width: 128px;
+    height: 1px;
+    background: rgba(44, 53, 64, .22);
+  }
+
+  .veil .enter {
+    margin-top: 6px;
+    padding: 12px 46px;
+    font-family: inherit;
+    font-size: 15px;
+    letter-spacing: 0.4em;
+    text-indent: 0.4em;
+    color: #2c3540;
+    background: transparent;
+    border: 1px solid rgba(44, 53, 64, .32);
+    border-radius: 26px;
+    cursor: pointer;
+    transition: background .4s ease, border-color .4s ease, letter-spacing .4s ease;
+  }
+
+  .veil .enter:hover {
+    background: rgba(44, 53, 64, .07);
+    border-color: rgba(44, 53, 64, .55);
+    letter-spacing: 0.5em;
+  }
+
+  /* 结束幕：字比开始幕收敛，留白更多 */
+  #ending .big {
+    font-size: clamp(30px, 5vw, 56px);
+    color: #5b6470;
+  }
+
+  #ending .hintline {
+    font-size: 13px;
+    letter-spacing: 0.3em;
+    color: #8b929b;
+    max-width: 30em;
+    text-align: center;
+    line-height: 2.2;
+  }
+</style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+  <div id="cursor"></div>
+
+  <div id="actTitle"></div>
+  <div id="hint"></div>
+  <div id="meter"><i id="meterFill"></i></div>
+  <button id="next">展 卷</button>
+
+  <!-- 开始幕：一幅未展开的卷 -->
+  <div id="title" class="veil">
+    <div class="big vertical">桃花源记</div>
+    <div class="rule"></div>
+    <div class="sub">陶渊明 · 晋</div>
+    <button class="enter" id="enterBtn">入 卷</button>
+  </div>
+
+  <!--
+    结束幕：一切散尽之后。
+    不写任何叙事文字 —— 玩家刚亲手插下记号、又看着它们被雾抹掉，
+    这时候再补一句话是多余的。留一张白纸就够了。
+    只留手卷的格式语汇：开头「入卷」，收尾「卷终」。
+  -->
+  <div id="ending" class="veil gone">
+    <div class="big vertical">卷终</div>
+    <button class="enter" id="againBtn">重 看</button>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
